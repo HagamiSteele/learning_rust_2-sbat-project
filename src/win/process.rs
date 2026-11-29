@@ -10,6 +10,21 @@ const EXCLUDED_TITLE: &str = "Windows Input Experience";
 pub struct ParsedTitle {
     pub window_name: String,
     pub app_name: Option<String>,
+    pub search_title: String,
+}
+
+impl ParsedTitle {
+    pub fn new(window_name: String, app_name: Option<String>) -> Self {
+        let search_title = match app_name.as_deref() {
+            Some(app) => format!("{app} - {window_name}"),
+            None => window_name.clone(),
+        };
+        Self {
+            search_title: search_title,
+            window_name,
+            app_name,
+        }
+    }
 }
 
 pub struct WindowEntry {
@@ -62,14 +77,10 @@ unsafe extern "system" fn enum_window(hwnd: HWND, data: LPARAM) -> BOOL {
 
 fn parse_title(title: &str) -> ParsedTitle {
     match title.rsplit_once(" - ") {
-        Some((window_name, app_name)) => ParsedTitle {
-            window_name: window_name.to_owned(),
-            app_name: Some(app_name.to_owned()),
-        },
-        None => ParsedTitle {
-            window_name: title.to_owned(),
-            app_name: None,
-        },
+        Some((window_name, app_name)) => {
+            ParsedTitle::new(window_name.to_owned(), Some(app_name.to_owned()))
+        }
+        None => ParsedTitle::new(title.to_owned(), None),
     }
 }
 
