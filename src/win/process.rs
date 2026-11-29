@@ -50,7 +50,7 @@ pub fn get_window_entries() -> windows::core::Result<Vec<WindowEntry>> {
     Ok(context.entries)
 }
 
-unsafe extern "system" fn enum_window(hwnd: HWND, data: LPARAM) -> BOOL {
+pub unsafe extern "system" fn enum_window(hwnd: HWND, data: LPARAM) -> BOOL {
     let context = unsafe { &mut *(data.0 as *mut EnumContext) };
 
     if !is_relevant_window(hwnd, context.shell) {
