@@ -6,12 +6,13 @@ mod ui;
 mod utils;
 mod win;
 
-fn main_(query: &str) -> windows::core::Result<()> {
+fn main_() -> windows::core::Result<()> {
     let open_windows = win::get_window_entries()?;
     // visual::print_result_to_console(&open_windows);
-    let matches_query = utils::match_searched(query, &open_windows);
+    // let matches_query = utils::match_searched(query, &open_windows);
+    // let monitors = win::list_monitors();
     // utils::showcase(&matches_query, query);
-    ui::start_overlay(open_windows);
+    let _ = ui::start_overlay(open_windows);
     Ok(())
 }
 
@@ -28,7 +29,7 @@ where
 }
 
 fn main() -> windows::core::Result<()> {
-    let query: String = std::env::args().nth(1).unwrap_or_default();
-    check_time(|| main_(&query))
+    // let query: String = std::env::args().nth(1).unwrap_or_default();
+    check_time(|| main_())
     // main_(&query)
 }

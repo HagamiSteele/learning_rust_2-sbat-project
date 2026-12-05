@@ -1,4 +1,7 @@
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, HDC, HMONITOR, MONITORENUMPROC, MonitorFromWindow,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetShellWindow, GetWindowLongPtrW, GetWindowTextW, IsWindowVisible,
     WS_EX_TOOLWINDOW,
@@ -73,6 +76,47 @@ pub unsafe extern "system" fn enum_window(hwnd: HWND, data: LPARAM) -> BOOL {
         title: parsed,
     });
     BOOL(1)
+}
+
+pub struct MonitorEntry {
+    pub hmonitor: HMONITOR,
+    bounds: RECT,
+}
+struct MonitorEnumContext {
+    entries: Vec<MonitorEntry>,
+}
+
+pub unsafe extern "system" fn visit_monitor(
+    monitor: HMONITOR,
+    _dc: HDC,
+    monitor_rect: *mut RECT,
+    data: LPARAM,
+) -> BOOL {
+    let context = unsafe { &mut *(data.0 as *mut MonitorEnumContext) };
+    let bounds = unsafe { *monitor_rect };
+    context.entries.push(MonitorEntry {
+        hmonitor: monitor,
+        bounds,
+    });
+    println!("Found monitor: {monitor:?}");
+    BOOL(1)
+}
+
+pub fn list_monitors() -> windows::core::Result<Vec<MonitorEntry>> {
+    let mut context = MonitorEnumContext {
+        entries: Vec::new(),
+    };
+    let context_ptr = &mut context as *mut MonitorEnumContext;
+    unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(visit_monitor),
+            LPARAM(context_ptr as isize),
+        )
+        .ok()?;
+    }
+    Ok(context.entries)
 }
 
 fn parse_title(title: &str) -> ParsedTitle {
