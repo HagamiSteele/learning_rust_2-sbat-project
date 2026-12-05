@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+eframe = "0.38.0"
 fuzzy-matcher = "0.3.7"
 global-hotkey = "0.10.0"
 nucleo-matcher = "0.3.1"
