@@ -1,14 +1,16 @@
 use eframe::egui::{self, ViewportBuilder, Window};
 use eframe::{NativeOptions, run_native};
 use egui::{Align, Align2, FontId, Layout, Rect, TextEdit, UiBuilder, pos2, vec2};
+use std::io::Write;
 
 use crate::utils::{WindowMatch, match_searched};
-use crate::win::{WindowEntry, activate_second_window, show_window};
+use crate::win::{ParsedTitle, WindowEntry, activate_second_window, show_window};
 
 struct Overlay {
     pub entries: Vec<WindowEntry>,
     pub query: String,
     initial_search_focus_requested: bool,
+    reported_first_frame: bool,
 }
 impl Overlay {
     fn new(entries: Vec<WindowEntry>) -> Self {
@@ -16,11 +18,22 @@ impl Overlay {
             entries,
             query: String::default(),
             initial_search_focus_requested: false,
+            reported_first_frame: false,
         }
     }
 }
 impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.reported_first_frame {
+            self.reported_first_frame = true;
+            let mut stdout = std::io::stdout().lock();
+            if let Err(error) =
+                writeln!(stdout, "OVERLAY_FIRST_UI_FRAME").and_then(|_| stdout.flush())
+            {
+                eprintln!("Could not report the overlay's first UI frame: {error}");
+            }
+        }
+
         ui.painter().rect_filled(
             ui.max_rect(),
             eframe::egui::CornerRadius::ZERO,
@@ -60,7 +73,7 @@ impl eframe::App for Overlay {
             vec2(screen.width() * 0.45, 36.0),
         );
 
-        let preview_rect = Rect::from_min_size(
+        let _preview_rect = Rect::from_min_size(
             pos2(
                 screen.left() + screen.width() * 0.25,
                 screen.top() + screen.height() * 0.2,
@@ -68,8 +81,11 @@ impl eframe::App for Overlay {
             vec2(screen.width() * 0.45, screen.height() * 0.6),
         );
 
-        let enter_pressed =
-            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let activate_pressed = ui.input_mut(|input| {
+            let enter = input.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+            let f13 = input.consume_key(egui::Modifiers::NONE, egui::Key::F13);
+            enter || f13
+        });
 
         let response = ui.put(
             search_rect,
@@ -90,10 +106,10 @@ impl eframe::App for Overlay {
             UiBuilder::new()
                 .max_rect(list_rect)
                 .layout(Layout::top_down(Align::Min)),
-            |ui| draw_window_list(ui, &self.entries),
+            |ui| draw_window_list(ui, &self.entries, &matched),
         );
 
-        if enter_pressed {
+        if activate_pressed {
             if self.query.is_empty() {
                 activate_second_window(&matched);
             } else {
@@ -122,11 +138,62 @@ pub fn start_overlay(entries: Vec<WindowEntry>) -> eframe::Result<()> {
     eframe::run_native("Slightly Better Alt-Tab", options, creator)
 }
 
-fn draw_window_list(ui: &mut egui::Ui, entries: &[WindowEntry]) {
+fn highlighted_title(
+    ui: &egui::Ui,
+    title: &str,
+    matched_indices: Option<&[usize]>,
+) -> egui::WidgetText {
+    let Some(matched_indices) = matched_indices else {
+        return egui::RichText::new(title).into();
+    };
+    let parts = title.chars().enumerate().map(|(index, ch)| {
+        let part = egui::RichText::new(ch.to_string());
+        if matched_indices.contains(&index) {
+            part.strong()
+        } else {
+            part
+        }
+    });
+
+    egui::WidgetText::concat(ui, parts)
+}
+
+struct VisualizedWindows<'a> {
+    title: &'a ParsedTitle,
+    matched_indices: Option<&'a [usize]>,
+}
+
+fn draw_window_list(ui: &mut egui::Ui, entries: &[WindowEntry], matches: &[WindowMatch]) {
+    let mut entries_with_matches: Vec<VisualizedWindows> = Vec::new();
+    let mut found: bool;
+    for entry in entries {
+        found = false;
+        for window_match in matches {
+            if entry.hwnd == window_match.entry.hwnd {
+                entries_with_matches.push(VisualizedWindows {
+                    title: &entry.title,
+                    matched_indices: Some(&window_match.matched_indices),
+                });
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            entries_with_matches.push(VisualizedWindows {
+                title: &entry.title,
+                matched_indices: None,
+            })
+        }
+    }
+
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.vertical(|ui| {
-            for entry in entries {
-                egui::Frame::group(ui.style()).show(ui, |ui| ui.label(&entry.title.search_title));
+            for entry in entries_with_matches {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    let title =
+                        highlighted_title(ui, &entry.title.search_title, entry.matched_indices);
+                    ui.label(title);
+                });
 
                 ui.add_space(4.0);
             }
