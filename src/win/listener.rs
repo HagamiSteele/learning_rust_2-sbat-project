@@ -65,11 +65,9 @@ pub fn listen() -> anyhow::Result<()> {
 }
 
 fn run_overlay(overlay_exe: &Path, hotkey_pressed_at: Instant) -> anyhow::Result<ExitStatus> {
-    let mut child = Command::new(overlay_exe).stdout(Stdio::piped()).spawn()?;
-    println!(
-        "F13 to overlay process spawned: {:?}",
-        hotkey_pressed_at.elapsed()
-    );
+    let mut child = Command::new(overlay_exe)
+        .stdout(Stdio::piped())
+        .spawn()?;
     let stdout = child
         .stdout
         .take()
@@ -77,8 +75,6 @@ fn run_overlay(overlay_exe: &Path, hotkey_pressed_at: Instant) -> anyhow::Result
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
     let mut reported_first_frame = false;
-    let mut eframe_started_at = None;
-    let mut app_created_at = None;
 
     loop {
         line.clear();
@@ -86,39 +82,12 @@ fn run_overlay(overlay_exe: &Path, hotkey_pressed_at: Instant) -> anyhow::Result
             break;
         }
 
-        let line = line.trim_end();
-        if let Some(details) = line.strip_prefix("OVERLAY_WINDOWS_READY ") {
+        if !reported_first_frame && line.trim_end() == "OVERLAY_FIRST_UI_FRAME" {
             println!(
-                "F13 to window enumeration complete: {:?} ({details})",
+                "F13 to first overlay UI frame: {:?}",
                 hotkey_pressed_at.elapsed()
             );
-        } else {
-            match line {
-                "OVERLAY_EFRAME_START" => {
-                    eframe_started_at = Some(Instant::now());
-                    println!("F13 to run_native: {:?}", hotkey_pressed_at.elapsed());
-                }
-                "OVERLAY_APP_CREATED" => {
-                    let now = Instant::now();
-                    if let Some(eframe_started_at) = eframe_started_at {
-                        println!("run_native to app creator: {:?}", now - eframe_started_at);
-                    }
-                    app_created_at = Some(now);
-                    println!("F13 to app creator: {:?}", hotkey_pressed_at.elapsed());
-                }
-                "OVERLAY_FIRST_UI_FRAME" if !reported_first_frame => {
-                    let now = Instant::now();
-                    if let Some(app_created_at) = app_created_at {
-                        println!("app creator to first UI frame: {:?}", now - app_created_at);
-                    }
-                    println!(
-                        "F13 to first overlay UI frame: {:?}",
-                        hotkey_pressed_at.elapsed()
-                    );
-                    reported_first_frame = true;
-                }
-                _ => {}
-            }
+            reported_first_frame = true;
         }
     }
 

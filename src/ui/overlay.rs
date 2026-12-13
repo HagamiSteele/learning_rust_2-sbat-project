@@ -26,7 +26,12 @@ impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         if !self.reported_first_frame {
             self.reported_first_frame = true;
-            report_startup_marker("OVERLAY_FIRST_UI_FRAME");
+            let mut stdout = std::io::stdout().lock();
+            if let Err(error) =
+                writeln!(stdout, "OVERLAY_FIRST_UI_FRAME").and_then(|_| stdout.flush())
+            {
+                eprintln!("Could not report the overlay's first UI frame: {error}");
+            }
         }
 
         ui.painter().rect_filled(
@@ -125,21 +130,12 @@ pub fn start_overlay(entries: Vec<WindowEntry>) -> eframe::Result<()> {
             .with_transparent(true),
         ..Default::default()
     };
-    report_startup_marker("OVERLAY_EFRAME_START");
     let creator: eframe::AppCreator<'_> =
         Box::new(move |_creation_context: &eframe::CreationContext<'_>| {
-            report_startup_marker("OVERLAY_APP_CREATED");
             let app: Box<dyn eframe::App> = Box::new(Overlay::new(entries));
             Ok(app)
         });
     eframe::run_native("Slightly Better Alt-Tab", options, creator)
-}
-
-fn report_startup_marker(marker: &str) {
-    let mut stdout = std::io::stdout().lock();
-    if let Err(error) = writeln!(stdout, "{marker}").and_then(|_| stdout.flush()) {
-        eprintln!("Could not report startup marker {marker}: {error}");
-    }
 }
 
 fn highlighted_title(
