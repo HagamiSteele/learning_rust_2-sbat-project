@@ -1,7 +1,9 @@
+use eframe::egui::Context;
 use std::{
     io::{BufRead, BufReader},
     path::Path,
     process::{Command, ExitStatus, Stdio},
+    sync::mpsc::Sender,
     time::Instant,
 };
 use windows::Win32::Foundation::WPARAM;
@@ -14,14 +16,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const HOTKEY_ID: i32 = 1;
 
-pub fn listen() -> anyhow::Result<()> {
+pub fn listen(open_tx: Sender<()>, repaint_ctx: Context) -> anyhow::Result<()> {
     let hotkey_vk = u32::from(VK_F13.0);
 
     unsafe {
         RegisterHotKey(None, HOTKEY_ID, MOD_NOREPEAT, hotkey_vk)?;
     }
 
-    let overlay_exe = std::env::current_exe()?.with_file_name("overlay.exe");
     let mut message = MSG::default();
 
     loop {
@@ -34,21 +35,10 @@ pub fn listen() -> anyhow::Result<()> {
         }
 
         if message.message == WM_HOTKEY && message.wParam == WPARAM(HOTKEY_ID as usize) {
-            let hotkey_pressed_at = Instant::now();
-            unsafe {
-                UnregisterHotKey(None, HOTKEY_ID)?;
-            }
-
-            let overlay_result = run_overlay(&overlay_exe, hotkey_pressed_at);
-            let register_result =
-                unsafe { RegisterHotKey(None, HOTKEY_ID, MOD_NOREPEAT, hotkey_vk) };
-
-            let status = overlay_result?;
-            register_result?;
-
-            if !status.success() {
-                anyhow::bail!("overlay exited with status {status}");
-            }
+            open_tx
+                .send(())
+                .map_err(|_| anyhow::anyhow!("Overlay UI has stopped"));
+            repaint_ctx.request_repaint();
         } else {
             unsafe {
                 TranslateMessage(&message).ok()?;
@@ -65,9 +55,7 @@ pub fn listen() -> anyhow::Result<()> {
 }
 
 fn run_overlay(overlay_exe: &Path, hotkey_pressed_at: Instant) -> anyhow::Result<ExitStatus> {
-    let mut child = Command::new(overlay_exe)
-        .stdout(Stdio::piped())
-        .spawn()?;
+    let mut child = Command::new(overlay_exe).stdout(Stdio::piped()).spawn()?;
     let stdout = child
         .stdout
         .take()

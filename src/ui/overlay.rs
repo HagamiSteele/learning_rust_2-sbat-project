@@ -1,22 +1,30 @@
 use eframe::egui::{self, ViewportBuilder, Window};
 use eframe::{NativeOptions, run_native};
-use egui::{Align, Align2, FontId, Layout, Rect, TextEdit, UiBuilder, pos2, vec2};
+use egui::{Align, Align2, FontId, Key, Layout, Modifiers, Rect, TextEdit, UiBuilder, pos2, vec2};
+use global_hotkey::hotkey;
 use std::io::Write;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use crate::utils::{WindowMatch, match_searched};
-use crate::win::{ParsedTitle, WindowEntry, activate_second_window, show_window};
+use crate::win::{
+    ParsedTitle, WindowEntry, activate_second_window, get_window_entries, show_window,
+};
 
 struct Overlay {
-    pub entries: Vec<WindowEntry>,
-    pub query: String,
+    open_requests: Receiver<()>,
+    visible: bool,
+    entries: Vec<WindowEntry>,
+    query: String,
     initial_search_focus_requested: bool,
     reported_first_frame: bool,
 }
 impl Overlay {
-    fn new(entries: Vec<WindowEntry>) -> Self {
+    fn new(open_requests: Receiver<()>) -> Self {
         Self {
-            entries,
-            query: String::default(),
+            open_requests,
+            visible: false,
+            entries: Vec::new(),
+            query: String::new(),
             initial_search_focus_requested: false,
             reported_first_frame: false,
         }
@@ -24,14 +32,28 @@ impl Overlay {
 }
 impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
-        if !self.reported_first_frame {
-            self.reported_first_frame = true;
-            let mut stdout = std::io::stdout().lock();
-            if let Err(error) =
-                writeln!(stdout, "OVERLAY_FIRST_UI_FRAME").and_then(|_| stdout.flush())
-            {
-                eprintln!("Could not report the overlay's first UI frame: {error}");
+        let hotkey_pressed = match self.open_requests.try_recv() {
+            Ok(()) if self.visible => true,
+            Ok(()) => {
+                match get_window_entries() {
+                    Ok(entries) => self.entries = entries,
+                    Err(error) => {
+                        eprintln!("Could not enumerate windows: {error}");
+                        return;
+                    }
+                }
+                self.enable_overlay(ui.ctx());
+                false // This F13 opened the overlay; don't select immediately.
             }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                eprintln!("Hotkey listener has stopped");
+                return;
+            }
+        };
+
+        if !self.visible {
+            return;
         }
 
         ui.painter().rect_filled(
@@ -82,10 +104,20 @@ impl eframe::App for Overlay {
         );
 
         let activate_pressed = ui.input_mut(|input| {
-            let enter = input.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
-            let f13 = input.consume_key(egui::Modifiers::NONE, egui::Key::F13);
-            enter || f13
+            let enter = input.consume_key(Modifiers::NONE, Key::Enter);
+            // let f13 = input.consume_key(Modifiers::NONE, Key::F13);
+            enter || hotkey_pressed
         });
+
+        let deactivate_pressed = ui.input_mut(|input| {
+            let escape = input.consume_key(Modifiers::NONE, Key::Escape);
+            escape
+        });
+
+        if deactivate_pressed {
+            self.disable_overlay(ui.ctx());
+            return;
+        }
 
         let response = ui.put(
             search_rect,
@@ -118,23 +150,50 @@ impl eframe::App for Overlay {
                     None => {}
                 }
             };
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            drop(matched);
+            self.disable_overlay(ui.ctx());
+            return;
         }
     }
 }
 
-pub fn start_overlay(entries: Vec<WindowEntry>) -> eframe::Result<()> {
+impl Overlay {
+    fn disable_overlay(&mut self, ctx: &egui::Context) {
+        self.visible = false;
+        self.initial_search_focus_requested = false;
+        self.entries.clear();
+        self.query.clear();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+    fn enable_overlay(&mut self, ctx: &egui::Context) {
+        self.visible = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+}
+
+pub fn start_overlay() -> eframe::Result<()> {
     let options = NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_fullscreen(true)
-            .with_transparent(true),
+            // .with_fullscreen(true)
+            .with_transparent(true)
+            .with_visible(false),
         ..Default::default()
     };
-    let creator: eframe::AppCreator<'_> =
-        Box::new(move |_creation_context: &eframe::CreationContext<'_>| {
-            let app: Box<dyn eframe::App> = Box::new(Overlay::new(entries));
-            Ok(app)
+
+    let creator: eframe::AppCreator<'_> = Box::new(move |cc: &eframe::CreationContext<'_>| {
+        let (open_tx, open_rx) = channel();
+        let repaint_ctx = cc.egui_ctx.clone();
+
+        std::thread::spawn(move || {
+            if let Err(error) = crate::win::listen(open_tx, repaint_ctx) {
+                eprintln!("Hotkey listener failed: {error}")
+            };
         });
+        let app: Box<dyn eframe::App> = Box::new(Overlay::new(open_rx));
+        Ok(app)
+    });
     eframe::run_native("Slightly Better Alt-Tab", options, creator)
 }
 

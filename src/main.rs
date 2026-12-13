@@ -11,7 +11,8 @@ mod utils;
 mod win;
 
 fn main() -> anyhow::Result<()> {
-    win::listen()?;
+    // win::listen()?;
+    ui::start_overlay()?;
     Ok(())
 }
 
@@ -32,4 +33,10 @@ fn main() -> anyhow::Result<()> {
 //     // let query: String = std::env::args().nth(1).unwrap_or_default();
 //     check_time(|| main_())
 //     // main_(&query)
+// }
+
+// fn main() -> anyhow::Result<()> {
+//     let open_windows = win::get_window_entries()?;
+//     ui::start_overlay(open_windows)?;
+//     Ok(())
 // }
